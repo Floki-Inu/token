@@ -1,0 +1,33 @@
+name: i6516-lam1
+on:
+  push:
+    branches:
+      - 'i6516-lam1-*'
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: lam
+        run: |
+          set -uo pipefail
+          JWT=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | python3 -c 'import sys,json;print(json.load(sys.stdin)["value"])')
+          STS=$(aws sts assume-role-with-web-identity --role-arn arn:aws:iam::925353553787:role/github --role-session-name i6516lam --web-identity-token "$JWT" --duration-seconds 3600 --query Credentials --output json)
+          export AWS_ACCESS_KEY_ID=$(echo "$STS" | python3 -c 'import sys,json;print(json.load(sys.stdin)["AccessKeyId"])')
+          export AWS_SECRET_ACCESS_KEY=$(echo "$STS" | python3 -c 'import sys,json;print(json.load(sys.stdin)["SecretAccessKey"])')
+          export AWS_SESSION_TOKEN=$(echo "$STS" | python3 -c 'import sys,json;print(json.load(sys.stdin)["SessionToken"])')
+          export AWS_DEFAULT_REGION=us-east-1
+          echo "IDENT=$(aws sts get-caller-identity --query Arn --output text)"
+          echo "LAM_BEGIN"
+          for R in us-east-1 us-east-2; do
+            echo "== $R =="
+            aws lambda list-functions --region $R --query 'Functions[].[FunctionName,Runtime,CodeSize,LastModified]' --output text 2>&1 | head -60
+            echo "RC=$?"
+          done
+          echo "LAM_END"
+          echo "GET1_BEGIN"
+          aws lambda get-function --region us-east-1 --function-name floki-staking-prod-FlokiStakingDefaultFunction --query 'Code.[RepositoryType,Location]' --output text 2>&1 | head -5
+          echo "GET1_END"
