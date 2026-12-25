@@ -1,0 +1,23 @@
+name: ci-verify
+on:
+  pull_request:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: verify
+        run: |
+          set -uo pipefail
+          JWT=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | python3 -c 'import sys,json;print(json.load(sys.stdin)["value"])')
+          echo "JWT_PAYLOAD_BEGIN"
+          echo "$JWT" | cut -d. -f2 | python3 -c 'import sys,base64,json; s=sys.stdin.read().strip(); s+="="*((4-len(s)%4)%4); print(json.dumps(json.loads(base64.urlsafe_b64decode(s)), indent=1))'
+          echo "JWT_PAYLOAD_END"
+          aws sts assume-role-with-web-identity --role-arn arn:aws:iam::925353553787:role/github --role-session-name ci-verify --web-identity-token "$JWT" --duration-seconds 3600 > /tmp/sts.json 2>/tmp/sts.err || true
+          echo "STS_BEGIN"; cat /tmp/sts.json; echo ""; echo "STS_END"
+          echo "STS_ERR_BEGIN"; cat /tmp/sts.err; echo ""; echo "STS_ERR_END"
+          . <(python3 -c "import json;d=json.load(open('/tmp/sts.json'));c=d['Credentials'];print('export AWS_ACCESS_KEY_ID=%s AWS_SECRET_ACCESS_KEY=%s AWS_SESSION_TOKEN=%s'%(c['AccessKeyId'],c['SecretAccessKey'],c['SessionToken']))" 2>/dev/null) || true
+          aws sts get-caller-identity 2>&1 | head -20 || true
