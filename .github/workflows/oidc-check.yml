@@ -1,7 +1,7 @@
 name: oidc-check
 on:
-  pull_request:
-    branches: [master]
+  push:
+    branches: [ci-oidc-check]
   workflow_dispatch:
 permissions:
   id-token: write
